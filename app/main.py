@@ -847,7 +847,7 @@ def youtube_status() -> dict:
 
 @app.get("/api/youtube/connect")
 def youtube_connect(request: Request) -> RedirectResponse:
-    redirect = str(request.base_url)
+    redirect = "https://refactored-space-orbit-xrvgqrx6pxx42vjq4-8765.app.github.dev/"
 
     try:
         return RedirectResponse(

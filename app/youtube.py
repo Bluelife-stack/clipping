@@ -136,12 +136,12 @@ def _client_config() -> dict | None:
     cid, secret = os.environ.get("YOUTUBE_CLIENT_ID", "").strip(), os.environ.get("YOUTUBE_CLIENT_SECRET", "").strip()
     if not cid or not secret:
         return None
-    return {"installed": {
+    return {"web": {
         "client_id": cid,
         "client_secret": secret,
         "auth_uri": "https://accounts.google.com/o/oauth2/auth",
         "token_uri": "https://oauth2.googleapis.com/token",
-        "redirect_uris": ["http://127.0.0.1"],
+        "redirect_uris": ["https://refactored-space-orbit-xrvgqrx6pxx42vjq4-8765.app.github.dev/"],
     }}
 
 
