@@ -11,3 +11,4 @@ python-dotenv
 faster-whisper
 google-api-python-client
 google-auth-oauthlib
+yt-dlp[default]==2026.11.23

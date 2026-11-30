@@ -449,13 +449,13 @@
   <main>
   <div class="hero">
     <h1>One long video in.<br><em>A batch of Shorts</em> out.</h1>
-    <p>Paste a YouTube link. The best one-minute moments come back cut, reframed to vertical and captioned, ranked by how likely they are to hold a viewer.</p>
+    <p>Paste a YouTube link or a direct video-file URL, or upload a video. Get clips cut, reframed to vertical and captioned.</p>
   </div>
 
   <form id="form" novalidate aria-label="Make clips">
-    <label class="lbl" for="url">YouTube link</label>
+    <label class="lbl" for="url">Video URL</label>
     <div class="row">
-      <input type="url" id="url" placeholder="https://www.youtube.com/watch?v=…" required autocomplete="off" aria-describedby="formerr">
+      <input type="url" id="url" placeholder="Paste a YouTube link or direct MP4/MOV/MKV/WebM URL" required autocomplete="off" aria-describedby="formerr">
       <button class="go" id="go" type="submit">Get clips</button>
     </div>
     <div class="or" aria-hidden="true">or</div>
@@ -525,6 +525,10 @@
     </div>
     <p class="hint" id="rangehint">Only look for clips between these times, like 12:30 or 1:02:03. Leave empty to use the whole video.</p>
     </div>
+    <label style="display:flex;gap:10px;align-items:flex-start;margin:16px 2px;font-size:14px;line-height:1.45">
+      <input type="checkbox" id="rights" required style="margin-top:3px;flex:0 0 auto">
+      <span>I own this video or have permission to download, edit and publish clips from it.</span>
+    </label>
     <p class="formerr" id="formerr" role="alert"></p>
   </form>
 
@@ -1180,12 +1184,13 @@ for (const id of ["url", "from", "to"]) $("#" + id).addEventListener("input", (e
 $("#form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("#formerr").textContent = "";
+  if (!$("#rights").checked) return formError("Please confirm that you own this video or have permission to use it.", $("#rights"));
   const [min_len, max_len] = radio("len").split("-").map(Number);
   const file = $("#file").files[0];
   let start_time, end_time;
   try { start_time = parseClock($("#from").value, "From"); } catch (err) { return formError(err.message, $("#from")); }
   try { end_time = parseClock($("#to").value, "To"); } catch (err) { return formError(err.message, $("#to")); }
-  if (!file && !$("#url").value.trim()) return formError("Paste a YouTube link or choose a video file.", $("#url"));
+  if (!file && !$("#url").value.trim()) return formError("Paste a video URL or choose a video file.", $("#url"));
   if (!file && !$("#url").checkValidity()) return formError("That doesn't look like a link. It should start with https://", $("#url"));
   try {
     if (file) {
@@ -1194,7 +1199,7 @@ $("#form").addEventListener("submit", async (e) => {
       for (const [k, v] of Object.entries({
         clip_count: radio("count"), min_len, max_len,
         style: radio("style"), layout: $("#layout").value, aspect: radio("aspect"), hook: $("#hook").checked, trim_pauses: $("#trim").checked,
-        prompt: $("#prompt").value.trim(), start_time, end_time,
+        prompt: $("#prompt").value.trim(), start_time, end_time, rights_confirmed: true,
       })) if (v !== null && v !== undefined) fd.append(k, v);
       $("#go").disabled = true;
       await new Promise((resolve, reject) => {
@@ -1221,7 +1226,7 @@ $("#form").addEventListener("submit", async (e) => {
       body: JSON.stringify({
         url: $("#url").value.trim(), clip_count: +radio("count"), min_len, max_len,
         style: radio("style"), layout: $("#layout").value, aspect: radio("aspect"), hook: $("#hook").checked, trim_pauses: $("#trim").checked,
-        prompt: $("#prompt").value.trim(), start_time, end_time,
+        prompt: $("#prompt").value.trim(), start_time, end_time, rights_confirmed: true,
       }),
     });
     $("#url").value = "";

@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import ipaddress
+import socket
 import subprocess
 import wave
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit, unquote
+
+import requests
 from typing import Callable
 
 import numpy as np
@@ -36,7 +42,14 @@ class Source:
 
 
 def _ydl_base() -> dict:
-    opts = {"quiet": True, "no_warnings": True, "noplaylist": True}
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "remote_components": ["ejs:github"]}
+    cookie_file = os.environ.get("YOUTUBE_COOKIES_FILE")
+    if not cookie_file or not os.path.isfile(cookie_file):
+        cookie_file = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "cookies.txt")
+        )
+    if os.path.isfile(cookie_file):
+        opts["cookiefile"] = cookie_file
     # yt-dlp needs a JavaScript runtime for YouTube; it finds Deno itself,
     # Node has to be enabled explicitly.
     if not shutil.which("deno") and shutil.which("node"):
@@ -44,7 +57,143 @@ def _ydl_base() -> dict:
     return opts
 
 
+
+
+_DIRECT_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
+_DIRECT_MAX_BYTES = 8 * 1024**3
+_DIRECT_MIME_EXT = {
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+    "video/x-matroska": ".mkv",
+    "video/webm": ".webm",
+    "application/mp4": ".mp4",
+}
+
+
+def _check_direct_url(url: str) -> None:
+    """Allow public HTTP(S) hosts only; reject local/private destinations."""
+    parsed = urlsplit(url)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError("Video URLs must start with https:// or http://.")
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("That video URL is invalid.")
+    try:
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+        addresses = {
+            item[4][0]
+            for item in socket.getaddrinfo(
+                parsed.hostname, port, type=socket.SOCK_STREAM
+            )
+        }
+    except (OSError, ValueError):
+        raise ValueError("Could not resolve the video host.") from None
+    if not addresses:
+        raise ValueError("Could not resolve the video host.")
+    for address in addresses:
+        ip = ipaddress.ip_address(address.split("%")[0])
+        if not ip.is_global:
+            raise ValueError("Downloads from private or local network addresses are blocked.")
+
+
+def download_direct(url: str, workdir: Path, progress: Progress) -> Source:
+    """Stream a directly accessible video file, then use the normal file pipeline."""
+    progress(2, "Checking video URL")
+    current = url.strip()
+    response = None
+
+    for redirect_count in range(6):
+        _check_direct_url(current)
+        try:
+            response = requests.get(
+                current,
+                stream=True,
+                allow_redirects=False,
+                timeout=(15, 90),
+                headers={"User-Agent": "Clipsmith/1.0"},
+            )
+        except requests.RequestException as exc:
+            raise RuntimeError(f"Could not reach the video URL: {exc}") from None
+
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("Location")
+            response.close()
+            response = None
+            if not location or redirect_count == 5:
+                raise ValueError("The video URL has too many or invalid redirects.")
+            current = urljoin(current, location)
+            continue
+
+        try:
+            response.raise_for_status()
+        except requests.RequestException:
+            response.close()
+            raise ValueError("The video host refused the download.") from None
+        break
+    else:
+        raise ValueError("Could not follow the video URL.")
+
+    try:
+        content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        parsed_path = unquote(urlsplit(current).path)
+        ext = Path(parsed_path).suffix.lower()
+
+        if ext not in _DIRECT_EXTS:
+            ext = _DIRECT_MIME_EXT.get(content_type, "")
+
+        if ext not in _DIRECT_EXTS:
+            raise ValueError(
+                "That link does not appear to be a supported video file. "
+                "Use a direct MP4, MOV, MKV or WebM URL."
+            )
+
+        if not (
+            content_type.startswith("video/")
+            or content_type in ("application/octet-stream", "application/mp4")
+        ):
+            raise ValueError("The link did not return a video file.")
+
+        total_header = response.headers.get("Content-Length")
+        total = int(total_header) if total_header and total_header.isdigit() else 0
+        if total > _DIRECT_MAX_BYTES:
+            raise ValueError("The video exceeds the 8 GB download limit.")
+
+        workdir.mkdir(parents=True, exist_ok=True)
+        target = workdir / f"source{ext}"
+        downloaded = 0
+
+        try:
+            with target.open("wb") as output:
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if not chunk:
+                        continue
+                    downloaded += len(chunk)
+                    if downloaded > _DIRECT_MAX_BYTES:
+                        raise ValueError("The video exceeds the 8 GB download limit.")
+                    output.write(chunk)
+                    if total:
+                        progress(
+                            min(25, 3 + 22 * downloaded / total),
+                            "Downloading video",
+                        )
+                    else:
+                        progress(12, "Downloading video")
+
+            if downloaded == 0:
+                raise ValueError("The video host returned an empty file.")
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+
+        title = Path(parsed_path).stem or "Direct video"
+        progress(26, "Preparing video for transcription")
+        return from_local_file(target, workdir, progress, title=title)
+    finally:
+        response.close()
+
+
 def download(url: str, workdir: Path, progress: Progress) -> Source:
+    if not re.match(r"^https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be)/", url.strip(), re.I):
+        return download_direct(url, workdir, progress)
     progress(2, "Reading video details")
     with yt_dlp.YoutubeDL(_ydl_base()) as ydl:
         info = ydl.extract_info(url, download=False)

@@ -7,3 +7,6 @@ error/
 .DS_Store
 Thumbs.db
 .claude/
+cookies.txt
+/cookies.txt*
+/cookies (1).txt*
